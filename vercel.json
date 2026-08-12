@@ -1,0 +1,16 @@
+{
+  "crons": [
+    {
+      "path": "/api/cron/collect",
+      "schedule": "30 23 * * *"
+    },
+    {
+      "path": "/api/cron/process",
+      "schedule": "40 23 * * *"
+    },
+    {
+      "path": "/api/cron/send",
+      "schedule": "50 23 * * *"
+    }
+  ]
+}

@@ -1,0 +1,48 @@
+// Shared handler for the Sign In / Sign Up pages' magic-link forms.
+// The form exposes its API endpoint via data-endpoint (see AuthForm).
+(function () {
+  const form = document.querySelector(".auth-form");
+  if (!form) return;
+
+  const input = form.querySelector("input[type='email']");
+  const button = form.querySelector("button[type='submit']");
+  const status = form.querySelector(".auth-status");
+  const endpoint = form.dataset.endpoint;
+  const successMessage = status?.dataset.success || "Check your inbox.";
+
+  function showStatus(message, type = "") {
+    if (!status) return;
+    status.textContent = message;
+    status.className = `auth-status ${type}`.trim();
+  }
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const email = input?.value.trim();
+    if (!email || !button || !endpoint) return;
+
+    button.disabled = true;
+    showStatus("Sending your secure link…");
+
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+      });
+      const payload = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(payload.error || "Could not send the link");
+      }
+
+      showStatus(successMessage, "success");
+      form.classList.add("sent");
+      if (input) input.value = "";
+    } catch (error) {
+      showStatus(error.message || "Something went wrong. Try again.", "error");
+    } finally {
+      button.disabled = false;
+    }
+  });
+})();
