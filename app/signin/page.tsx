@@ -24,14 +24,13 @@ export default async function SignInPage() {
         <p className="section-kicker">Welcome back</p>
         <h1>Sign in</h1>
         <p className="auth-description">
-          Enter your email and we’ll send you a secure sign-in link. No
-          password to remember.
+          Enter your email and password to access your account.
         </p>
 
         <AuthForm
           endpoint="/api/auth/signin"
-          buttonLabel="Send sign-in link"
-          successMessage="Check your inbox for the sign-in link."
+          buttonLabel="Sign in"
+          successMessage="Signed in successfully."
         />
 
         <p className="auth-switch">

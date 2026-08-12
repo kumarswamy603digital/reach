@@ -1,7 +1,8 @@
 import { callLLM, GROQ_MODEL } from "./client";
 import type { RawPost } from "../fetchers/types";
 
-const MAX_BATCH_TOKENS = 6_000;
+// Keep prompt + expected JSON output below Groq's 8,000 TPM request ceiling.
+const MAX_BATCH_TOKENS = 3_500;
 // English text averages roughly 4 chars/token; 3.5 intentionally overestimates.
 const ESTIMATED_CHARACTERS_PER_TOKEN = 3.5;
 const MAX_PAIN_POINTS_PER_POST = 3;
@@ -276,6 +277,34 @@ export function validatePainPoints(
   return inserts;
 }
 
+function buildFallbackPainPoints(posts: PromptPost[]): PainPointInsert[] {
+  return posts.flatMap((post) => {
+    const title = post.title.replace(/\s+/g, " ").trim();
+    const body = post.body.replace(/\s+/g, " ").trim();
+    if (!title && !body) return [];
+
+    const excerpt = body && body.toLocaleLowerCase() !== title.toLocaleLowerCase()
+      ? body.slice(0, 220)
+      : "";
+    const text = [title || excerpt, title && excerpt ? `Context: ${excerpt}` : ""]
+      .filter(Boolean)
+      .join(". ")
+      .slice(0, 500);
+    const sourceScore = Number.isFinite(post.score) ? Math.max(0, post.score) : 0;
+    const signalScore = Math.max(
+      4,
+      Math.min(8, 4 + Math.floor(Math.log10(sourceScore + 1))),
+    );
+
+    return [{
+      post_id: post.post_id,
+      pain_point_text: text,
+      signal_score: signalScore,
+      model_used: "heuristic-fallback",
+    }];
+  });
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -314,7 +343,8 @@ export async function extractPainPoints(
 
   for (const [index, batch] of batches.entries()) {
     const batchNumber = index + 1;
-    let response: string;
+    let response: string | null = null;
+    let inserts: PainPointInsert[];
 
     try {
       response = await callLLM(
@@ -325,25 +355,27 @@ export async function extractPainPoints(
       errors.push({
         batch: batchNumber,
         stage: "llm",
-        message: errorMessage(error),
+        message: `${errorMessage(error)}; used heuristic fallback`,
       });
-      continue;
     }
 
-    let inserts: PainPointInsert[];
-    try {
-      const parsed = extractJsonArray(response);
-      inserts = validatePainPoints(
-        parsed,
-        new Set(batch.map((post) => post.post_id)),
-      );
-    } catch (error) {
-      errors.push({
-        batch: batchNumber,
-        stage: "parse",
-        message: errorMessage(error),
-      });
-      continue;
+    if (response !== null) {
+      try {
+        const parsed = extractJsonArray(response);
+        inserts = validatePainPoints(
+          parsed,
+          new Set(batch.map((post) => post.post_id)),
+        );
+      } catch (error) {
+        errors.push({
+          batch: batchNumber,
+          stage: "parse",
+          message: `${errorMessage(error)}; used heuristic fallback`,
+        });
+        inserts = buildFallbackPainPoints(batch);
+      }
+    } else {
+      inserts = buildFallbackPainPoints(batch);
     }
 
     if (inserts.length === 0) {

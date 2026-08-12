@@ -5,6 +5,11 @@ const DAY_IN_MS = 24 * 60 * 60 * 1_000;
 const DEFAULT_SIMILARITY_THRESHOLD = 0.48;
 const MAX_CLUSTERS_IN_PROMPT = 40;
 const MAX_EXAMPLES_PER_CLUSTER = 3;
+const REQUIRED_BRIEFING_SOURCES: RawPostSource[] = [
+  "reddit",
+  "hn",
+  "stackoverflow",
+];
 
 const VALID_SOURCES = new Set<RawPostSource>([
   "reddit",
@@ -125,6 +130,8 @@ JSON RULES
 
 Before responding, silently verify that JSON.parse can parse the output, that all five ranks are present once, and that every object follows the exact schema. The visible response must be only the JSON array.`;
 
+const IDEA_JSON_REPAIR_SYSTEM_PROMPT = `You repair malformed JSON. Return only one valid JSON array with exactly the same five idea objects and values supplied by the user. Preserve all fields and meaning. Escape embedded quotes and line breaks correctly, remove trailing commas, and add only missing JSON punctuation. Do not add commentary or Markdown fences.`;
+
 export interface TodayPainPointRow {
   id: string;
   post_id: string;
@@ -201,7 +208,7 @@ interface PainPointCluster {
   tokens: Set<string>;
 }
 
-interface PromptCluster {
+export interface PromptCluster {
   cluster_id: string;
   combined_signal_score: number;
   report_count: number;
@@ -372,7 +379,81 @@ export function toPromptCluster(
   };
 }
 
-function extractJsonArray(response: string): unknown {
+export function buildFallbackIdeas(
+  clusters: PromptCluster[],
+  targetDate: string,
+): DailyIdeaInsert[] {
+  const difficulties: DailyIdeaInsert["build_difficulty"][] = [
+    "easy",
+    "easy",
+    "moderate",
+    "moderate",
+    "advanced",
+  ];
+
+  const selected: PromptCluster[] = [];
+  for (const source of REQUIRED_BRIEFING_SOURCES) {
+    if (selected.some((cluster) => cluster.sources.includes(source))) continue;
+    const match = clusters.find(
+      (cluster) => cluster.sources.includes(source) && !selected.includes(cluster),
+    );
+    if (match) selected.push(match);
+  }
+  for (const cluster of clusters) {
+    if (selected.length >= 5) break;
+    if (!selected.includes(cluster)) selected.push(cluster);
+  }
+
+  return selected.slice(0, 5).map((cluster, index) => {
+    const pain = cluster.examples[0]?.trim() || "Users face a repeated workflow problem";
+    const concisePain = pain.length > 220 ? `${pain.slice(0, 217)}...` : pain;
+    const difficulty = difficulties[index];
+    const demand: DailyIdeaInsert["market_demand"] =
+      cluster.source_diversity >= 2 && cluster.report_count >= 3
+        ? "strong"
+        : cluster.report_count >= 2 || cluster.average_signal_score >= 7
+          ? "validated"
+          : "emerging";
+
+    return {
+      date: targetDate,
+      idea_text:
+        `Idea: Build a focused tool that helps users resolve this problem: ${concisePain}\n` +
+        "Why it's quick: Start with one guided workflow and a simple results history.",
+      pain_point_summary: concisePain,
+      target_user: "Teams and professionals repeatedly encountering this workflow problem",
+      build_difficulty: difficulty,
+      build_summary:
+        difficulty === "easy"
+          ? "A useful first version needs one guided workflow and basic persistence."
+          : difficulty === "moderate"
+            ? "A useful version needs a guided workflow, integrations, and shared history."
+            : "A useful version needs multiple integrations, automation, and robust operational controls.",
+      market_demand: demand,
+      market_demand_summary:
+        `The evidence includes ${cluster.report_count} report${cluster.report_count === 1 ? "" : "s"} across ${cluster.source_diversity} source type${cluster.source_diversity === 1 ? "" : "s"}.`,
+      sources_used: cluster.sources.length ? cluster.sources : ["hn"],
+      rank: index + 1,
+      sent_at: null,
+    };
+  });
+}
+
+function requireAvailableSourceCoverage(
+  ideas: DailyIdeaInsert[],
+  clusters: PromptCluster[],
+): void {
+  const available = REQUIRED_BRIEFING_SOURCES.filter((source) =>
+    clusters.some((cluster) => cluster.sources.includes(source)),
+  );
+  const represented = new Set(ideas.flatMap((idea) => idea.sources_used));
+  const missing = available.filter((source) => !represented.has(source));
+  if (missing.length) {
+    throw new Error(`Generated ideas omitted required source evidence: ${missing.join(", ")}`);
+  }
+}
+
+export function extractJsonArray(response: string): unknown {
   const withoutFence = response
     .trim()
     .replace(/^```(?:json)?\s*/i, "")
@@ -554,8 +635,32 @@ export async function generateIdeas(
   }
 
   const userPrompt = `Generate today's five startup ideas from these ranked pain-point clusters.\n\nTARGET DATE:\n${targetDate}\n\nCLUSTERS:\n${JSON.stringify(clusters)}`;
-  const response = await callLLM(userPrompt, IDEA_GENERATION_SYSTEM_PROMPT);
-  const ideas = validateIdeas(extractJsonArray(response), targetDate);
+  let ideas: DailyIdeaInsert[];
+  try {
+    const response = await callLLM(userPrompt, IDEA_GENERATION_SYSTEM_PROMPT);
+    try {
+      ideas = validateIdeas(extractJsonArray(response), targetDate);
+      requireAvailableSourceCoverage(ideas, clusters);
+    } catch (initialError) {
+      const repairedResponse = await callLLM(
+        `Repair this response into valid JSON without changing its content:\n\n${response}`,
+        IDEA_JSON_REPAIR_SYSTEM_PROMPT,
+      );
+      try {
+        ideas = validateIdeas(extractJsonArray(repairedResponse), targetDate);
+        requireAvailableSourceCoverage(ideas, clusters);
+      } catch (repairError) {
+        throw new Error(
+          `Idea JSON remained invalid after one repair attempt. Initial error: ${initialError instanceof Error ? initialError.message : String(initialError)}. Repair error: ${repairError instanceof Error ? repairError.message : String(repairError)}`,
+        );
+      }
+    }
+  } catch (error) {
+    console.error(
+      `[ideas] AI generation failed; using deterministic fallback: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    ideas = buildFallbackIdeas(clusters, targetDate);
+  }
   const { error: insertError } = await options.supabase
     .from("daily_ideas")
     .upsert(ideas, { onConflict: "date,rank" });

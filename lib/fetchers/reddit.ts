@@ -2,6 +2,8 @@ import type { FetchError, FetchResult, RawPost } from "./types";
 
 const PULLPUSH_ENDPOINT =
   "https://api.pullpush.io/reddit/search/submission/";
+const ARCTIC_SHIFT_ENDPOINT =
+  "https://arctic-shift.photon-reddit.com/api/posts/search";
 
 const DAY_IN_MS = 24 * 60 * 60 * 1_000;
 const DEFAULT_REQUEST_DELAY_MS = 4_000; // 900 requests/hour at sustained use.
@@ -23,7 +25,7 @@ export const REDDIT_SUBREDDITS = [
  * TODO: When this flag is enabled, route failed requests to Arctic Shift or a
  * paid pay-per-call Reddit API if PullPush becomes too unreliable.
  */
-export const ENABLE_REDDIT_PROVIDER_FALLBACK = false;
+export const ENABLE_REDDIT_PROVIDER_FALLBACK = true;
 
 export type RedditSubreddit = (typeof REDDIT_SUBREDDITS)[number];
 
@@ -105,14 +107,21 @@ function mapSubmission(
   }
 
   const subreddit = asString(submission.subreddit).trim();
+  const title = asString(submission.title).trim();
+  const body = asString(submission.selftext).trim();
   const directUrl = asString(submission.url).trim();
   const permalink = asString(submission.permalink).trim();
+  const removedText = /^\[\s*(?:removed|deleted|removed by moderator)\s*\]$/i;
+
+  if ((!title && !body) || (removedText.test(title) && removedText.test(body))) {
+    return null;
+  }
 
   return {
     source: "reddit",
     external_id: externalId,
-    title: asString(submission.title),
-    body: asString(submission.selftext),
+    title,
+    body: removedText.test(body) ? "" : body,
     url:
       directUrl ||
       (permalink ? `https://www.reddit.com${permalink}` : ""),
@@ -131,6 +140,44 @@ function errorMessage(error: unknown): string {
   }
 
   return String(error);
+}
+
+async function fetchSubmissions(options: {
+  endpoint: string;
+  params: URLSearchParams;
+  provider: "PullPush" | "Arctic Shift";
+  timeoutMs: number;
+  fetchImpl: typeof fetch;
+}): Promise<PullPushSubmission[]> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), options.timeoutMs);
+
+  try {
+    const response = await options.fetchImpl(
+      `${options.endpoint}?${options.params}`,
+      {
+        headers: {
+          Accept: "application/json",
+          "User-Agent": "Painline/1.0 (startup pain-point research)",
+        },
+        signal: controller.signal,
+      },
+    );
+    if (!response.ok) {
+      throw new Error(`${options.provider} returned HTTP ${response.status}`);
+    }
+
+    const payload = (await response.json()) as PullPushResponse;
+    if (payload.error) {
+      throw new Error(`${options.provider} API error: ${String(payload.error)}`);
+    }
+    if (!Array.isArray(payload.data) || payload.data.length === 0) {
+      throw new Error(`${options.provider} returned no posts`);
+    }
+    return payload.data;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 /**
@@ -196,51 +243,52 @@ export async function fetchRedditPosts(
       await sleep(requestDelayMs);
     }
 
-    const params = new URLSearchParams({
+    const pullPushParams = new URLSearchParams({
       subreddit,
       after: String(after),
       size: String(resultLimit),
       sort: "desc",
       sort_type: "created_utc",
     });
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    const arcticShiftParams = new URLSearchParams({
+      subreddit,
+      after: String(after),
+      limit: String(resultLimit),
+      sort: "desc",
+    });
 
     try {
-      const response = await fetchImpl(`${PULLPUSH_ENDPOINT}?${params}`, {
-        headers: { Accept: "application/json" },
-        signal: controller.signal,
-      });
-
-      if (!response.ok) {
-        await recordWarning({
-          message: `PullPush returned HTTP ${response.status} for r/${subreddit}`,
-          scope: subreddit,
-          code: `HTTP_${response.status}`,
+      let submissions: PullPushSubmission[];
+      try {
+        submissions = await fetchSubmissions({
+          endpoint: PULLPUSH_ENDPOINT,
+          params: pullPushParams,
+          provider: "PullPush",
+          timeoutMs,
+          fetchImpl,
         });
-        continue;
+      } catch (primaryError) {
+        if (!ENABLE_REDDIT_PROVIDER_FALLBACK) throw primaryError;
+        console.warn(
+          `[reddit] PullPush unavailable for r/${subreddit}; trying Arctic Shift: ${errorMessage(primaryError)}`,
+        );
+        try {
+          submissions = await fetchSubmissions({
+            endpoint: ARCTIC_SHIFT_ENDPOINT,
+            params: arcticShiftParams,
+            provider: "Arctic Shift",
+            timeoutMs,
+            fetchImpl,
+          });
+        } catch (fallbackError) {
+          throw new Error(
+            `PullPush failed (${errorMessage(primaryError)}); ` +
+              `Arctic Shift failed (${errorMessage(fallbackError)})`,
+          );
+        }
       }
 
-      const payload = (await response.json()) as PullPushResponse;
-      if (payload.error) {
-        await recordWarning({
-          message: `PullPush returned an API error for r/${subreddit}: ${String(payload.error)}`,
-          scope: subreddit,
-          code: "API_ERROR",
-        });
-        continue;
-      }
-
-      if (!Array.isArray(payload.data) || payload.data.length === 0) {
-        await recordWarning({
-          message: `PullPush returned no posts for r/${subreddit} in the last 24 hours`,
-          scope: subreddit,
-          code: "NO_POSTS",
-        });
-        continue;
-      }
-
-      for (const submission of payload.data) {
+      for (const submission of submissions) {
         const post = mapSubmission(submission, fetchedAt);
         if (post && post.score >= minScore) {
           postsByExternalId.set(post.external_id, post);
@@ -248,12 +296,10 @@ export async function fetchRedditPosts(
       }
     } catch (error) {
       await recordWarning({
-        message: `PullPush request failed for r/${subreddit}: ${errorMessage(error)}`,
+        message: `Reddit providers failed for r/${subreddit}: ${errorMessage(error)}`,
         scope: subreddit,
-        code: "REQUEST_FAILED",
+        code: "PROVIDERS_FAILED",
       });
-    } finally {
-      clearTimeout(timeout);
     }
   }
 

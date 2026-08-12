@@ -21,6 +21,7 @@ import { recordCronFailure } from "../../../../lib/monitoring/recordCronFailure"
 /** Tune this guard without changing the processing flow. */
 export const PROCESS_CONFIG = {
   minimumRawPosts: 25,
+  maxRawPostsPerRun: 75,
   lookbackHours: 24,
 } as const;
 
@@ -210,11 +211,32 @@ class SupabaseProcessRestClient {
   }
 
   async upsertDailyIdeas(rows: DailyIdeaInsert[]): Promise<void> {
-    await this.request<void>(
-      "/daily_ideas?on_conflict=date%2Crank",
-      { method: "POST", body: JSON.stringify(rows) },
-      "resolution=merge-duplicates,return=minimal",
-    );
+    for (const row of rows) {
+      const params = new URLSearchParams({
+        date: `eq.${row.date}`,
+        rank: `eq.${row.rank}`,
+        select: "id",
+        limit: "1",
+      });
+      const existing = await this.request<Array<{ id: string }>>(
+        `/daily_ideas?${params}`,
+        { method: "GET" },
+      );
+
+      if (existing[0]?.id) {
+        await this.request<void>(
+          `/daily_ideas?id=eq.${encodeURIComponent(existing[0].id)}`,
+          { method: "PATCH", body: JSON.stringify(row) },
+          "return=minimal",
+        );
+      } else {
+        await this.request<void>(
+          "/daily_ideas",
+          { method: "POST", body: JSON.stringify(row) },
+          "return=minimal",
+        );
+      }
+    }
   }
 }
 
@@ -373,10 +395,11 @@ export async function GET(request: Request): Promise<Response> {
     const lookbackStart = new Date(
       now.getTime() - PROCESS_CONFIG.lookbackHours * 60 * 60 * 1_000,
     );
-    const rawPosts = await client.fetchUnprocessedRawPosts(
+    const unprocessedRawPosts = await client.fetchUnprocessedRawPosts(
       lookbackStart.toISOString(),
       now.toISOString(),
     );
+    const rawPosts = unprocessedRawPosts.slice(0, PROCESS_CONFIG.maxRawPostsPerRun);
     breakdown.raw_posts_found = rawPosts.length;
 
     if (rawPosts.length < PROCESS_CONFIG.minimumRawPosts) {

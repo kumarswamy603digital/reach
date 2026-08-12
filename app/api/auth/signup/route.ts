@@ -1,38 +1,38 @@
+import {
+  createConfirmedPasswordUser,
+  sessionCookie,
+  signInWithPassword,
+  SupabaseAuthError,
+  upsertUserProfile,
+} from "../../../../lib/auth/password";
 import { enforceRateLimit } from "../../../../lib/rate-limit/apply";
 import type { RateLimitConfig } from "../../../../lib/rate-limit/limiter";
 
 export const runtime = "nodejs";
 
-const AUTH_TIMEOUT_MS = 15_000;
-
 const SIGNUP_RATE_LIMIT: RateLimitConfig = {
   name: "signup",
   limit: 5,
-  windowSeconds: 15 * 60, // 15 minutes
+  windowSeconds: 15 * 60,
 };
 
 function isValidEmail(value: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) && value.length <= 320;
 }
 
-function hasValidSupabaseConfig(url: string | undefined, key: string | undefined): boolean {
-  if (!url || !key || /YOUR_|REPLACE_|YOUR_PROJECT/i.test(`${url}${key}`)) return false;
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === "https:" && key.length >= 20;
-  } catch {
-    return false;
-  }
+function passwordError(value: string): string | null {
+  if (value.length < 8) return "Password must be at least 8 characters";
+  if (value.length > 72) return "Password must be 72 characters or fewer";
+  return null;
 }
 
 export async function POST(request: Request): Promise<Response> {
   const blocked = await enforceRateLimit(request.headers, SIGNUP_RATE_LIMIT);
   if (blocked) return blocked;
 
-  let body: { email?: unknown };
-
+  let body: { email?: unknown; password?: unknown };
   try {
-    body = (await request.json()) as { email?: unknown };
+    body = (await request.json()) as { email?: unknown; password?: unknown };
   } catch {
     return Response.json({ error: "Invalid JSON body" }, { status: 400 });
   }
@@ -40,84 +40,77 @@ export async function POST(request: Request): Promise<Response> {
   const email = typeof body.email === "string"
     ? body.email.trim().toLocaleLowerCase()
     : "";
+  const password = typeof body.password === "string" ? body.password : "";
   if (!isValidEmail(email)) {
-    return Response.json(
-      { error: "Enter a valid email address" },
-      { status: 400 },
-    );
+    return Response.json({ error: "Enter a valid email address" }, { status: 400 });
+  }
+  const invalidPassword = passwordError(password);
+  if (invalidPassword) {
+    return Response.json({ error: invalidPassword }, { status: 400 });
   }
 
   const supabaseUrl =
     process.env.SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL;
   const anonKey =
     process.env.SUPABASE_ANON_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if (!hasValidSupabaseConfig(supabaseUrl, anonKey)) {
-    console.error("[auth/signup] Supabase Auth has missing or placeholder credentials");
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!supabaseUrl || !anonKey || !serviceRoleKey) {
+    console.error("[auth/signup] Supabase credentials are not configured");
     return Response.json(
-      {
-        error:
-          "Signup is not configured yet. Add the real SUPABASE_URL and " +
-          "SUPABASE_ANON_KEY to .env.local, then restart the server.",
-      },
+      { error: "Sign up is temporarily unavailable" },
       { status: 503 },
     );
   }
 
-  const configuredSupabaseUrl = supabaseUrl as string;
-  const configuredAnonKey = anonKey as string;
-  const baseUrl = process.env.AUTH_REDIRECT_URL ?? new URL("/", request.url);
-  const redirectTo = new URL(baseUrl.toString());
-  redirectTo.searchParams.set("intent", "signup");
-  const endpoint = new URL(
-    "/auth/v1/otp",
-    `${configuredSupabaseUrl.replace(/\/$/, "")}/`,
-  );
-  endpoint.searchParams.set("redirect_to", redirectTo.toString());
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), AUTH_TIMEOUT_MS);
-
   try {
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        apikey: configuredAnonKey,
-        Authorization: `Bearer ${configuredAnonKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ email, create_user: true }),
-      cache: "no-store",
-      signal: controller.signal,
+    await createConfirmedPasswordUser({
+      supabaseUrl,
+      serviceRoleKey,
+      email,
+      password,
+    });
+    const session = await signInWithPassword({
+      supabaseUrl,
+      anonKey,
+      email,
+      password,
+    });
+    await upsertUserProfile({
+      supabaseUrl,
+      serviceRoleKey,
+      user: session.user,
+      subscribed: true,
     });
 
-    if (!response.ok) {
-      const details = await response.text();
+    return Response.json(
+      {
+        success: true,
+        message: "Account created. You are now signed in.",
+        user: session.user,
+        redirectTo: "/dashboard",
+      },
+      { headers: { "Set-Cookie": sessionCookie(request, session) } },
+    );
+  } catch (error) {
+    if (error instanceof SupabaseAuthError) {
+      console.error(`[auth/signup] Supabase Auth failed (${error.status}): ${error.message}`);
+      if (error.status === 409 || error.code === "user_already_exists") {
+        return Response.json(
+          { error: "An account already exists for this email. Sign in instead." },
+          { status: 409 },
+        );
+      }
+      if (error.status === 400 || error.status === 422) {
+        return Response.json({ error: error.message }, { status: 400 });
+      }
+    } else {
       console.error(
-        `[auth/signup] Supabase OTP failed (${response.status}): ${details.slice(0, 300)}`,
-      );
-      return Response.json(
-        {
-          error:
-            response.status === 429
-              ? "Too many attempts. Please wait before trying again."
-              : "Could not send the magic link. Please try again.",
-        },
-        { status: response.status === 429 ? 429 : 502 },
+        `[auth/signup] Password signup failed: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
-
-    return Response.json({
-      success: true,
-      message: "Check your inbox and click the magic link to subscribe.",
-    });
-  } catch (error) {
-    console.error(
-      `[auth/signup] Magic-link request failed: ${error instanceof Error ? error.message : String(error)}`,
-    );
     return Response.json(
-      { error: "Could not send the magic link. Please try again." },
+      { error: "Could not create your account. Please try again." },
       { status: 502 },
     );
-  } finally {
-    clearTimeout(timeout);
   }
 }

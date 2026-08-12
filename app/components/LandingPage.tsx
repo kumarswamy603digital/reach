@@ -70,6 +70,7 @@ export default function LandingPage({ initialUser }: { initialUser: LandingUser 
   const [user, setUser] = useState<LandingUser | null>(initialUser);
   const [authMode, setAuthMode] = useState<"signup" | "signin">("signup");
   const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [authStatus, setAuthStatus] = useState("");
   const [authStatusType, setAuthStatusType] = useState<"" | "success" | "error">("");
   const [authPending, setAuthPending] = useState(false);
@@ -205,22 +206,24 @@ export default function LandingPage({ initialUser }: { initialUser: LandingUser 
 
   async function submitAuth(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!email.trim()) return;
+    if (!email.trim() || !password) return;
     setAuthPending(true);
-    setAuthStatus("Preparing your secure link…");
+    setAuthStatus(authMode === "signup" ? "Creating your account…" : "Signing you in…");
     setAuthStatusType("");
 
     try {
       const response = await fetch(`/api/auth/${authMode}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: email.trim() }),
+        body: JSON.stringify({ email: email.trim(), password }),
       });
       const payload = await responsePayload(response);
-      if (!response.ok) throw new Error(String(payload.error ?? "Could not send the link"));
-      setAuthStatus(String(payload.message ?? "Check your inbox for the secure link."));
+      if (!response.ok) throw new Error(String(payload.error ?? "Authentication failed"));
+      setAuthStatus(String(payload.message ?? "Authentication successful."));
       setAuthStatusType("success");
       setEmail("");
+      setPassword("");
+      window.location.assign(typeof payload.redirectTo === "string" ? payload.redirectTo : "/dashboard");
     } catch (error) {
       setAuthStatus(error instanceof Error ? error.message : "Something went wrong. Try again.");
       setAuthStatusType("error");
@@ -324,8 +327,20 @@ export default function LandingPage({ initialUser }: { initialUser: LandingUser 
                     onChange={(event) => setEmail(event.target.value)}
                     required
                   />
+                  <label className="sr-only" htmlFor="landing-password">Password</label>
+                  <input
+                    id="landing-password"
+                    type="password"
+                    autoComplete={authMode === "signup" ? "new-password" : "current-password"}
+                    placeholder="Password (minimum 8 characters)"
+                    minLength={8}
+                    maxLength={72}
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    required
+                  />
                   <button className="button button-primary" type="submit" disabled={authPending}>
-                    {authPending ? "Sending…" : authMode === "signup" ? "Get tomorrow’s briefing" : "Send secure link"}
+                    {authPending ? "Please wait…" : authMode === "signup" ? "Create account" : "Sign in"}
                   </button>
                 </form>
                 <a className="text-link" href="#sample">Explore a sample <span>→</span></a>

@@ -25,13 +25,13 @@ export default async function SignUpPage() {
         <h1>Sign up</h1>
         <p className="auth-description">
           Five startup ideas mined from real user pain points, delivered to
-          your inbox every morning. Enter your email to begin.
+          your inbox every morning. Create your account to begin.
         </p>
 
         <AuthForm
           endpoint="/api/auth/signup"
           buttonLabel="Get tomorrow’s briefing"
-          successMessage="Check your inbox and click the magic link to subscribe."
+          successMessage="Account created successfully."
         />
 
         <p className="auth-switch">

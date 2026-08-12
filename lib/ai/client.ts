@@ -277,6 +277,9 @@ async function requestCompletion(
           { role: "system", content: systemPrompt },
           { role: "user", content: prompt },
         ],
+        // Bound the reserved completion budget so free-tier TPM calculations do
+        // not reject otherwise small prompts before generation starts.
+        max_tokens: 2_000,
       }),
       cache: "no-store",
       signal: controller.signal,
@@ -344,7 +347,11 @@ async function callProvider(
     } catch (error) {
       const structuredError = normalizeRequestError(error, provider.displayName);
 
-      if (!structuredError.retryable || attempt === MAX_ATTEMPTS) {
+      if (
+        !structuredError.retryable ||
+        attempt === MAX_ATTEMPTS ||
+        (structuredError.retryAfterMs ?? 0) > MAX_RETRY_DELAY_MS
+      ) {
         throw withAttemptCount(structuredError, attempt);
       }
 

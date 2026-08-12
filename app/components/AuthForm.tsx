@@ -3,13 +3,13 @@ interface AuthFormProps {
   endpoint: string;
   /** Submit button label. */
   buttonLabel: string;
-  /** Message shown after the link is sent. */
+  /** Message shown after authentication succeeds. */
   successMessage: string;
 }
 
 /**
- * Email form for the magic-link auth pages. Submission is handled by
- * /public/auth.js, which reads `data-endpoint` from the form.
+ * Email/password form shared by the sign-in and sign-up pages. Submission is
+ * handled by /public/auth.js, which reads `data-endpoint` from the form.
  */
 export function AuthForm({
   endpoint,
@@ -27,6 +27,19 @@ export function AuthForm({
         type="email"
         autoComplete="email"
         placeholder="you@company.com"
+        required
+      />
+      <label className="sr-only" htmlFor="auth-password">
+        Password
+      </label>
+      <input
+        id="auth-password"
+        name="password"
+        type="password"
+        autoComplete={endpoint.endsWith("signup") ? "new-password" : "current-password"}
+        placeholder="Password (minimum 8 characters)"
+        minLength={8}
+        maxLength={72}
         required
       />
       <button className="button button-primary" type="submit">
