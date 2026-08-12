@@ -122,8 +122,8 @@ class SupabaseSendRestClient {
   async fetchDailyIdeas(date: string): Promise<DailyIdeaEmailRow[]> {
     const params = new URLSearchParams({
       select:
-        "id,date,idea_text,pain_point_summary,target_user,sources_used," +
-        "rank,sent_at",
+        "id,date,idea_text,pain_point_summary,target_user,build_difficulty," +
+        "build_summary,market_demand,market_demand_summary,sources_used,rank,sent_at",
       date: `eq.${date}`,
       order: "rank.asc",
     });

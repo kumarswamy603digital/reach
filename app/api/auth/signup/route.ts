@@ -15,6 +15,16 @@ function isValidEmail(value: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) && value.length <= 320;
 }
 
+function hasValidSupabaseConfig(url: string | undefined, key: string | undefined): boolean {
+  if (!url || !key || /YOUR_|REPLACE_|YOUR_PROJECT/i.test(`${url}${key}`)) return false;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" && key.length >= 20;
+  } catch {
+    return false;
+  }
+}
+
 export async function POST(request: Request): Promise<Response> {
   const blocked = await enforceRateLimit(request.headers, SIGNUP_RATE_LIMIT);
   if (blocked) return blocked;
@@ -41,20 +51,26 @@ export async function POST(request: Request): Promise<Response> {
     process.env.SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL;
   const anonKey =
     process.env.SUPABASE_ANON_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if (!supabaseUrl || !anonKey) {
-    console.error("[auth/signup] Supabase Auth is not configured");
+  if (!hasValidSupabaseConfig(supabaseUrl, anonKey)) {
+    console.error("[auth/signup] Supabase Auth has missing or placeholder credentials");
     return Response.json(
-      { error: "Email signup is temporarily unavailable" },
-      { status: 500 },
+      {
+        error:
+          "Signup is not configured yet. Add the real SUPABASE_URL and " +
+          "SUPABASE_ANON_KEY to .env.local, then restart the server.",
+      },
+      { status: 503 },
     );
   }
 
+  const configuredSupabaseUrl = supabaseUrl as string;
+  const configuredAnonKey = anonKey as string;
   const baseUrl = process.env.AUTH_REDIRECT_URL ?? new URL("/", request.url);
   const redirectTo = new URL(baseUrl.toString());
   redirectTo.searchParams.set("intent", "signup");
   const endpoint = new URL(
     "/auth/v1/otp",
-    `${supabaseUrl.replace(/\/$/, "")}/`,
+    `${configuredSupabaseUrl.replace(/\/$/, "")}/`,
   );
   endpoint.searchParams.set("redirect_to", redirectTo.toString());
   const controller = new AbortController();
@@ -64,8 +80,8 @@ export async function POST(request: Request): Promise<Response> {
     const response = await fetch(endpoint, {
       method: "POST",
       headers: {
-        apikey: anonKey,
-        Authorization: `Bearer ${anonKey}`,
+        apikey: configuredAnonKey,
+        Authorization: `Bearer ${configuredAnonKey}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ email, create_user: true }),

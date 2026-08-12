@@ -1,5 +1,10 @@
-import { redirect } from "next/navigation";
+import LandingPage from "./components/LandingPage";
+import { getServerUser } from "../lib/auth/session";
 
-export default function HomePage() {
-  redirect("/index.html");
+export const dynamic = "force-dynamic";
+
+export default async function HomePage() {
+  const user = await getServerUser();
+
+  return <LandingPage initialUser={user ? { email: user.email } : null} />;
 }

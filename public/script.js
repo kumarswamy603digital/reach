@@ -1,9 +1,20 @@
 // ── Utilities ────────────────────────────────────────────────────────────────
 
-const currentYear = new Date().getFullYear();
+const now = new Date();
+const currentYear = now.getFullYear();
 const yearElement = document.querySelector("#year");
 if (yearElement) {
   yearElement.textContent = String(currentYear);
+}
+
+const issueDateElement = document.querySelector("#issue-date");
+if (issueDateElement) {
+  issueDateElement.dateTime = now.toISOString().slice(0, 10);
+  issueDateElement.textContent = new Intl.DateTimeFormat("en-US", {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  }).format(now);
 }
 
 async function responseBody(response) {
@@ -167,6 +178,12 @@ async function checkSession() {
 
 // ── Today's ideas ──────────────────────────────────────────────────────────
 
+function titleCase(value) {
+  return typeof value === "string" && value
+    ? value.charAt(0).toUpperCase() + value.slice(1)
+    : "Not assessed";
+}
+
 function renderIdeaCard(idea) {
   return `
     <article class="idea-card">
@@ -180,7 +197,19 @@ function renderIdeaCard(idea) {
         <div class="idea-card-label">The idea</div>
         <p class="idea-card-text">${escapeHTML(idea.idea_text)}</p>
       </div>
-      <div class="idea-card-label">Who has this problem</div>
+      <div class="idea-assessment-grid">
+        <div>
+          <span class="idea-card-label">Build difficulty</span>
+          <strong>${escapeHTML(titleCase(idea.build_difficulty))}</strong>
+          <p>${escapeHTML(idea.build_summary)}</p>
+        </div>
+        <div>
+          <span class="idea-card-label">Market demand</span>
+          <strong>${escapeHTML(titleCase(idea.market_demand))}</strong>
+          <p>${escapeHTML(idea.market_demand_summary)}</p>
+        </div>
+      </div>
+      <div class="idea-card-label">Target audience</div>
       <p class="idea-card-target">${escapeHTML(idea.target_user)}</p>
     </article>
   `;
@@ -188,7 +217,7 @@ function renderIdeaCard(idea) {
 
 function escapeHTML(str) {
   const div = document.createElement("div");
-  div.appendChild(document.createTextNode(str));
+  div.appendChild(document.createTextNode(String(str ?? "")));
   return div.innerHTML;
 }
 

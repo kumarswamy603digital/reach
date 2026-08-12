@@ -12,6 +12,10 @@ interface IdeaRow {
   idea_text: string;
   pain_point_summary: string;
   target_user: string;
+  build_difficulty: "easy" | "moderate" | "advanced";
+  build_summary: string;
+  market_demand: "emerging" | "validated" | "strong";
+  market_demand_summary: string;
   sources_used: string[] | null;
   rank: number;
 }
@@ -47,7 +51,8 @@ export async function GET(request: Request): Promise<Response> {
 
   const params = new URLSearchParams({
     select:
-      "id,date,idea_text,pain_point_summary,target_user,sources_used,rank",
+      "id,date,idea_text,pain_point_summary,target_user,build_difficulty," +
+      "build_summary,market_demand,market_demand_summary,sources_used,rank",
     order: "date.desc,rank.asc",
     limit: "5",
   });

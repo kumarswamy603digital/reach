@@ -6,6 +6,10 @@ export interface DailyIdeaEmailRow {
   idea_text: string;
   pain_point_summary: string;
   target_user: string;
+  build_difficulty: "easy" | "moderate" | "advanced";
+  build_summary: string;
+  market_demand: "emerging" | "validated" | "strong";
+  market_demand_summary: string;
   sources_used: RawPostSource[];
   rank: number;
   sent_at: string | null;
@@ -66,6 +70,10 @@ function sourceCounts(ideas: DailyIdeaEmailRow[]): Map<RawPostSource, number> {
   return counts;
 }
 
+function titleCase(value: string): string {
+  return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
 function renderIdea(idea: DailyIdeaEmailRow): string {
   const sourceNames = [...new Set(idea.sources_used)]
     .filter((source) => SOURCE_ORDER.includes(source))
@@ -91,7 +99,26 @@ function renderIdea(idea: DailyIdeaEmailRow): string {
                 <div style="font-family:Arial,sans-serif;font-size:15px;line-height:23px;color:#2e2a24;">${renderMultilineText(idea.idea_text)}</div>
               </div>
 
-              <div style="font-family:Arial,sans-serif;font-size:11px;line-height:16px;letter-spacing:1.4px;text-transform:uppercase;color:#70695e;margin:0 0 4px 0;">Who has this problem</div>
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 15px 0;background:#f1e9da;border:1px solid #d8cfbd;">
+                <tr>
+                  <td width="50%" valign="top" style="padding:11px 12px;border-right:1px solid #d8cfbd;">
+                    <div style="font-family:Arial,sans-serif;font-size:10px;line-height:15px;letter-spacing:1.2px;text-transform:uppercase;color:#70695e;margin-bottom:3px;">Build difficulty</div>
+                    <div style="font-family:Arial,sans-serif;font-size:14px;line-height:20px;font-weight:bold;color:#211e19;">${escapeHtml(titleCase(idea.build_difficulty))}</div>
+                  </td>
+                  <td width="50%" valign="top" style="padding:11px 12px;">
+                    <div style="font-family:Arial,sans-serif;font-size:10px;line-height:15px;letter-spacing:1.2px;text-transform:uppercase;color:#70695e;margin-bottom:3px;">Market demand</div>
+                    <div style="font-family:Arial,sans-serif;font-size:14px;line-height:20px;font-weight:bold;color:#211e19;">${escapeHtml(titleCase(idea.market_demand))}</div>
+                  </td>
+                </tr>
+                <tr>
+                  <td colspan="2" style="padding:0 12px 11px 12px;">
+                    <div style="font-family:Arial,sans-serif;font-size:12px;line-height:18px;color:#5c554b;margin-bottom:5px;"><strong>Build:</strong> ${renderMultilineText(idea.build_summary)}</div>
+                    <div style="font-family:Arial,sans-serif;font-size:12px;line-height:18px;color:#5c554b;"><strong>Demand:</strong> ${renderMultilineText(idea.market_demand_summary)}</div>
+                  </td>
+                </tr>
+              </table>
+
+              <div style="font-family:Arial,sans-serif;font-size:11px;line-height:16px;letter-spacing:1.4px;text-transform:uppercase;color:#70695e;margin:0 0 4px 0;">Target audience</div>
               <div style="font-family:Arial,sans-serif;font-size:14px;line-height:21px;color:#4d473e;margin:0;">${renderMultilineText(idea.target_user)}</div>
               ${
                 sourceNames
@@ -120,6 +147,7 @@ export function renderDailyIdeasEmail(ideas: DailyIdeaEmailRow[]): string {
 
   const sortedIdeas = [...ideas].sort((left, right) => left.rank - right.rank);
   const ranks = new Set(sortedIdeas.map((idea) => idea.rank));
+  const difficultyOrder = { easy: 1, moderate: 2, advanced: 3 } as const;
   const date = sortedIdeas[0].date;
 
   if (
@@ -130,6 +158,15 @@ export function renderDailyIdeasEmail(ideas: DailyIdeaEmailRow[]): string {
   }
   if (sortedIdeas.some((idea) => idea.date !== date)) {
     throw new Error("Daily ideas email cannot mix rows from different dates");
+  }
+  if (
+    sortedIdeas.some((idea, index) =>
+      index > 0 &&
+      difficultyOrder[idea.build_difficulty] <
+        difficultyOrder[sortedIdeas[index - 1].build_difficulty]
+    )
+  ) {
+    throw new Error("Daily ideas email must be ordered from easiest to hardest");
   }
 
   const counts = sourceCounts(sortedIdeas);
@@ -175,7 +212,7 @@ export function renderDailyIdeasEmail(ideas: DailyIdeaEmailRow[]): string {
               <td class="mobile-padding" style="padding:32px 24px 28px 24px;">
                 <div style="font-family:Arial,sans-serif;font-size:11px;line-height:16px;letter-spacing:1.6px;text-transform:uppercase;color:#d05032;margin-bottom:9px;">Today’s briefing</div>
                 <div style="font-family:Georgia,serif;font-size:32px;line-height:38px;color:#211e19;margin-bottom:10px;">Five problems worth building for.</div>
-                <div style="font-family:Arial,sans-serif;font-size:14px;line-height:22px;color:#5c554b;">Real pain points found across the places builders and customers talk.</div>
+                <div style="font-family:Arial,sans-serif;font-size:14px;line-height:22px;color:#5c554b;">Real pain points, ordered from the easiest useful product to build to the most ambitious.</div>
               </td>
             </tr>
             ${sortedIdeas.map(renderIdea).join("")}

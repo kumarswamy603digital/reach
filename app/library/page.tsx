@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { getServerUser } from "../../lib/auth/session";
 import SignOutButton from "../components/SignOutButton";
+import ShareIdeaButton from "../components/ShareIdeaButton";
 
 export const metadata = {
   title: "Library — Painline",
@@ -16,6 +17,10 @@ interface LibraryIdea {
   idea_text: string;
   pain_point_summary: string;
   target_user: string;
+  build_difficulty: "easy" | "moderate" | "advanced";
+  build_summary: string;
+  market_demand: "emerging" | "validated" | "strong";
+  market_demand_summary: string;
   sources_used: string[] | null;
   rank: number;
 }
@@ -27,6 +32,10 @@ const SOURCE_LABELS: Record<string, string> = {
   producthunt: "Product Hunt",
   stackoverflow: "Stack Overflow",
 };
+
+function titleCase(value: string): string {
+  return value.charAt(0).toUpperCase() + value.slice(1);
+}
 
 function formatDate(date: string): string {
   const value = new Date(`${date}T00:00:00Z`);
@@ -74,7 +83,8 @@ async function loadLibrary(accessToken: string): Promise<{
 
   const params = new URLSearchParams({
     select:
-      "id,date,idea_text,pain_point_summary,target_user,sources_used,rank",
+      "id,date,idea_text,pain_point_summary,target_user,build_difficulty," +
+      "build_summary,market_demand,market_demand_summary,sources_used,rank",
     order: "date.desc,rank.asc",
   });
 
@@ -133,7 +143,7 @@ export default async function LibraryPage() {
   const dates = grouped ? [...grouped.keys()] : [];
 
   const header = (
-    <header style={styles.header}>
+    <header className="library-header" style={styles.header}>
       <div>
         <a href="/" style={styles.brand}>Painline</a>
         <h1 style={styles.heading}>The Library</h1>
@@ -144,7 +154,7 @@ export default async function LibraryPage() {
           </p>
         )}
       </div>
-      <nav style={styles.nav} aria-label="Account navigation">
+      <nav className="library-nav" style={styles.nav} aria-label="Account navigation">
         <a href="/" style={styles.navLink}>Home</a>
         <a href="/dashboard" style={styles.navLink}>Dashboard</a>
         <span style={styles.navCurrent}>Library</span>
@@ -166,7 +176,7 @@ export default async function LibraryPage() {
 
   if (loadError) {
     return (
-      <main style={styles.page}>
+      <main className="library-page" style={styles.page}>
         {header}
         <section style={styles.stateCard}>
           <h2 style={styles.stateTitle}>Couldn’t load the library</h2>
@@ -178,7 +188,7 @@ export default async function LibraryPage() {
 
   if (!grouped || grouped.size === 0) {
     return (
-      <main style={styles.page}>
+      <main className="library-page" style={styles.page}>
         {header}
         <section style={styles.stateCard}>
           <h2 style={styles.stateTitle}>No briefings yet</h2>
@@ -191,12 +201,12 @@ export default async function LibraryPage() {
   }
 
   return (
-    <main style={styles.page}>
+    <main id="top" className="library-page" style={styles.page}>
       {header}
 
-      <div style={styles.layout}>
+      <div className="library-layout" style={styles.layout}>
         {/* Sidebar: date navigation */}
-        <aside style={styles.sidebar} aria-label="Date navigation">
+        <aside className="library-sidebar" style={styles.sidebar} aria-label="Date navigation">
           <h3 style={styles.sidebarTitle}>Jump to date</h3>
           <ul style={styles.sidebarList}>
             {dates.map((date) => (
@@ -233,9 +243,9 @@ export default async function LibraryPage() {
                 </a>
               </header>
 
-              <div style={styles.dayCards}>
+              <div className="library-day-cards" style={styles.dayCards}>
                 {ideas.map((idea) => (
-                  <article key={idea.id} style={styles.card}>
+                  <article className="library-card" key={idea.id} style={styles.card}>
                     <div style={styles.cardMeta}>
                       <span style={styles.rank}>#{idea.rank}</span>
                       {idea.sources_used?.length ? (
@@ -253,8 +263,41 @@ export default async function LibraryPage() {
                       <p style={styles.ideaText}>{idea.idea_text}</p>
                     </div>
 
-                    <div style={styles.label}>Who has this problem</div>
+                    <div style={styles.assessmentGrid}>
+                      <div style={styles.assessmentItem}>
+                        <div style={styles.label}>Build difficulty</div>
+                        <strong style={styles.assessmentValue}>
+                          {titleCase(idea.build_difficulty)}
+                        </strong>
+                        <p style={styles.assessmentText}>{idea.build_summary}</p>
+                      </div>
+                      <div style={styles.assessmentItem}>
+                        <div style={styles.label}>Market demand</div>
+                        <strong style={styles.assessmentValue}>
+                          {titleCase(idea.market_demand)}
+                        </strong>
+                        <p style={styles.assessmentText}>
+                          {idea.market_demand_summary}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div style={styles.label}>Target audience</div>
                     <p style={styles.targetUser}>{idea.target_user}</p>
+
+                    <ShareIdeaButton
+                      idea={{
+                        date: formatDate(idea.date),
+                        ideaText: idea.idea_text,
+                        painPoint: idea.pain_point_summary,
+                        targetUser: idea.target_user,
+                        buildDifficulty: titleCase(idea.build_difficulty),
+                        buildSummary: idea.build_summary,
+                        marketDemand: titleCase(idea.market_demand),
+                        marketDemandSummary: idea.market_demand_summary,
+                        sources: sourceNames(idea.sources_used),
+                      }}
+                    />
                   </article>
                 ))}
               </div>
@@ -485,6 +528,31 @@ const styles = {
     fontSize: "14px",
     lineHeight: 1.55,
     whiteSpace: "pre-line",
+  },
+  assessmentGrid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))",
+    gap: "1px",
+    marginBottom: "14px",
+    border: "1px solid rgba(33, 30, 25, 0.14)",
+    background: "rgba(33, 30, 25, 0.14)",
+  },
+  assessmentItem: {
+    padding: "11px",
+    background: "#f1e9da",
+  },
+  assessmentValue: {
+    display: "block",
+    marginBottom: "5px",
+    fontFamily: "Georgia, serif",
+    fontSize: "17px",
+    fontWeight: 400,
+  },
+  assessmentText: {
+    margin: 0,
+    color: "#5c554b",
+    fontSize: "12px",
+    lineHeight: 1.45,
   },
   targetUser: {
     margin: 0,

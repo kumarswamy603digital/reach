@@ -69,12 +69,13 @@ const STOP_WORDS = new Set([
 export const IDEA_GENERATION_SYSTEM_PROMPT = `You are a practical startup researcher. You receive clusters of genuine user pain points collected today from multiple internet sources. Your job is to choose the five strongest opportunities and turn each into one focused, realistically buildable startup idea.
 
 RANKING RULES
-1. Rank clusters primarily by combined_signal_score.
-2. Prefer pain points independently observed across more source types. Source diversity is stronger evidence than many copies from one source.
-3. Prefer specific, repeated, costly, urgent, or time-consuming problems with a clearly identifiable user.
-4. Do not reward hype, market size guesses, trendy technology, or an idea merely because it sounds impressive.
-5. Do not invent evidence, customer types, features, or pain points absent from the supplied clusters.
-6. Generate exactly five distinct ideas. Do not produce two variations of the same solution.
+1. Generate exactly five distinct ideas, then order them by build difficulty: easy first, moderate next, advanced last.
+2. Within the same difficulty, rank primarily by combined_signal_score.
+3. Prefer pain points independently observed across more source types. Source diversity is stronger evidence than many copies from one source.
+4. Prefer specific, repeated, costly, urgent, or time-consuming problems with a clearly identifiable user.
+5. Do not reward hype, market size guesses, trendy technology, or an idea merely because it sounds impressive.
+6. Do not invent evidence, customer types, features, or pain points absent from the supplied clusters.
+7. Ranks 1 through 5 must follow the easy-to-advanced ordering. Do not produce two variations of the same solution.
 
 WRITING STYLE
 Explain like you're texting a smart friend, not writing a business report.
@@ -84,8 +85,12 @@ CONTENT FOR EACH IDEA
 - pain_point_summary: one short line stating the user pain, not the solution.
 - idea_text: exactly two short lines in one JSON string. Line 1 starts with "Idea: " and explains the product in one line. Line 2 starts with "Why it's quick: " and explains why a useful first version can be built quickly, naming only the smallest essential workflow.
 - target_user: one short, specific description of who has this problem.
+- build_difficulty: exactly one of easy, moderate, advanced. Judge the smallest useful version, including integrations, compliance, data, and workflow complexity.
+- build_summary: one short sentence explaining what must be built and why that difficulty is accurate.
+- market_demand: exactly one of emerging, validated, strong. Base this only on repetition, urgency, score, and source diversity in the supplied evidence.
+- market_demand_summary: one short sentence explaining the observed demand signal without inventing market-size numbers.
 - sources_used: a JSON array containing only source names supported by the evidence: reddit, hn, github, producthunt, stackoverflow.
-- rank: an integer from 1 to 5, where 1 is the strongest opportunity.
+- rank: an integer from 1 to 5. Rank 1 is the easiest to build; ties are broken by opportunity strength.
 - date: copy the target_date from the user input exactly.
 - sent_at: always null.
 
@@ -99,6 +104,10 @@ Every object must contain exactly these fields, matching this shape:
     "idea_text": "Idea: one plain-language product line\\nWhy it's quick: one plain-language buildability line",
     "pain_point_summary": "one-line user pain",
     "target_user": "specific affected user",
+    "build_difficulty": "easy",
+    "build_summary": "one-sentence implementation assessment",
+    "market_demand": "strong",
+    "market_demand_summary": "one-sentence evidence-based demand assessment",
     "sources_used": ["reddit", "github"],
     "rank": 1,
     "sent_at": null
@@ -109,6 +118,7 @@ JSON RULES
 - Use double-quoted JSON strings and keys with no trailing commas.
 - Return exactly five objects with unique ranks 1, 2, 3, 4, and 5.
 - sources_used must be a non-empty array with no duplicate source names.
+- Ranks must never move from a harder build_difficulty back to an easier one.
 - Do not add an id; Postgres generates it.
 - Do not add fields outside the schema shown above.
 - Keep embedded line breaks in idea_text valid by encoding them as \\n inside the JSON string.
@@ -132,6 +142,10 @@ export interface DailyIdeaInsert {
   idea_text: string;
   pain_point_summary: string;
   target_user: string;
+  build_difficulty: "easy" | "moderate" | "advanced";
+  build_summary: string;
+  market_demand: "emerging" | "validated" | "strong";
+  market_demand_summary: string;
   sources_used: RawPostSource[];
   rank: number;
   sent_at: null;
@@ -202,6 +216,10 @@ interface ModelIdea {
   idea_text?: unknown;
   pain_point_summary?: unknown;
   target_user?: unknown;
+  build_difficulty?: unknown;
+  build_summary?: unknown;
+  market_demand?: unknown;
+  market_demand_summary?: unknown;
   sources_used?: unknown;
   rank?: unknown;
   sent_at?: unknown;
@@ -387,6 +405,8 @@ export function validateIdeas(
 
   const ideas: DailyIdeaInsert[] = [];
   const ranks = new Set<number>();
+  const validDifficulties = new Set(["easy", "moderate", "advanced"]);
+  const validDemandLevels = new Set(["emerging", "validated", "strong"]);
 
   for (const value of parsed) {
     if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -404,6 +424,18 @@ export function validateIdeas(
     const targetUser = typeof item.target_user === "string"
       ? item.target_user.trim()
       : "";
+    const buildDifficulty = typeof item.build_difficulty === "string"
+      ? item.build_difficulty
+      : "";
+    const buildSummary = typeof item.build_summary === "string"
+      ? item.build_summary.trim()
+      : "";
+    const marketDemand = typeof item.market_demand === "string"
+      ? item.market_demand
+      : "";
+    const marketDemandSummary = typeof item.market_demand_summary === "string"
+      ? item.market_demand_summary.trim()
+      : "";
     const rank = item.rank;
     const sources = Array.isArray(item.sources_used)
       ? item.sources_used.filter(
@@ -420,6 +452,10 @@ export function validateIdeas(
       !ideaText.includes("\nWhy it's quick: ") ||
       !painPoint ||
       !targetUser ||
+      !validDifficulties.has(buildDifficulty) ||
+      !buildSummary ||
+      !validDemandLevels.has(marketDemand) ||
+      !marketDemandSummary ||
       !Number.isInteger(rank) ||
       (rank as number) < 1 ||
       (rank as number) > 5 ||
@@ -437,13 +473,33 @@ export function validateIdeas(
       idea_text: ideaText,
       pain_point_summary: painPoint,
       target_user: targetUser,
+      build_difficulty: buildDifficulty as DailyIdeaInsert["build_difficulty"],
+      build_summary: buildSummary,
+      market_demand: marketDemand as DailyIdeaInsert["market_demand"],
+      market_demand_summary: marketDemandSummary,
       sources_used: uniqueSources,
       rank: rank as number,
       sent_at: null,
     });
   }
 
-  return ideas.sort((left, right) => left.rank - right.rank);
+  const sortedIdeas = ideas.sort((left, right) => left.rank - right.rank);
+  const difficultyOrder: Record<DailyIdeaInsert["build_difficulty"], number> = {
+    easy: 1,
+    moderate: 2,
+    advanced: 3,
+  };
+
+  for (let index = 1; index < sortedIdeas.length; index += 1) {
+    if (
+      difficultyOrder[sortedIdeas[index].build_difficulty] <
+      difficultyOrder[sortedIdeas[index - 1].build_difficulty]
+    ) {
+      throw new Error("Groq must rank ideas from easiest to hardest to build");
+    }
+  }
+
+  return sortedIdeas;
 }
 
 /** Pulls today's pain points, clusters them, generates five ideas, and upserts. */

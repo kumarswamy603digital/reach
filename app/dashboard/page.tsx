@@ -22,6 +22,10 @@ interface DashboardIdea {
   idea_text: string;
   pain_point_summary: string;
   target_user: string;
+  build_difficulty: "easy" | "moderate" | "advanced";
+  build_summary: string;
+  market_demand: "emerging" | "validated" | "strong";
+  market_demand_summary: string;
   sources_used: string[];
   rank: number;
 }
@@ -92,7 +96,8 @@ async function loadIdeas(auth: AuthContext): Promise<{
   const dateFloor = startDate.toISOString().slice(0, 10);
   const ideaParams = new URLSearchParams({
     select:
-      "id,date,idea_text,pain_point_summary,target_user,sources_used,rank",
+      "id,date,idea_text,pain_point_summary,target_user,build_difficulty," +
+      "build_summary,market_demand,market_demand_summary,sources_used,rank",
     date: `gte.${dateFloor}`,
     order: "date.desc,rank.asc",
   });
@@ -279,6 +284,10 @@ async function toggleIdeaInterest(formData: FormData): Promise<void> {
   revalidatePath("/dashboard");
 }
 
+function titleCase(value: string): string {
+  return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
 function formatDate(date: string): string {
   const value = new Date(`${date}T00:00:00Z`);
   return new Intl.DateTimeFormat("en-US", {
@@ -379,7 +388,24 @@ export default async function DashboardPage() {
                   <p style={styles.ideaText}>{idea.idea_text}</p>
                 </div>
 
-                <div style={styles.label}>Who has this problem</div>
+                <div style={styles.assessmentGrid}>
+                  <div style={styles.assessmentItem}>
+                    <div style={styles.label}>Build difficulty</div>
+                    <strong style={styles.assessmentValue}>
+                      {titleCase(idea.build_difficulty)}
+                    </strong>
+                    <p style={styles.assessmentText}>{idea.build_summary}</p>
+                  </div>
+                  <div style={styles.assessmentItem}>
+                    <div style={styles.label}>Market demand</div>
+                    <strong style={styles.assessmentValue}>
+                      {titleCase(idea.market_demand)}
+                    </strong>
+                    <p style={styles.assessmentText}>{idea.market_demand_summary}</p>
+                  </div>
+                </div>
+
+                <div style={styles.label}>Target audience</div>
                 <p style={styles.targetUser}>{idea.target_user}</p>
 
                 <div style={styles.cardFooter}>
@@ -511,6 +537,31 @@ const styles = {
     fontSize: "14px",
     lineHeight: 1.55,
     whiteSpace: "pre-line",
+  },
+  assessmentGrid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))",
+    gap: "1px",
+    marginBottom: "18px",
+    border: "1px solid rgba(33, 30, 25, 0.14)",
+    background: "rgba(33, 30, 25, 0.14)",
+  },
+  assessmentItem: {
+    padding: "12px",
+    background: "#f1e9da",
+  },
+  assessmentValue: {
+    display: "block",
+    marginBottom: "6px",
+    fontFamily: "Georgia, serif",
+    fontSize: "18px",
+    fontWeight: 400,
+  },
+  assessmentText: {
+    margin: 0,
+    color: "#5c554b",
+    fontSize: "12px",
+    lineHeight: 1.5,
   },
   targetUser: {
     margin: 0,
